@@ -208,14 +208,46 @@ void fdt_fixup_atf(void *fdt)
 
 	value = readl(ATF_FUSE);
 	if (value & ATF_ENABLED) {
-		offset = fdt_path_offset(fdt, "/soc/q6v5_wcss@CD00000");
-		ret = fdt_delprop((void *)fdt, offset, "qca,secure");
-		if (ret) {
-			dprintf(CRITICAL, "%s: Unable to delete the property\n", __func__);
-			return;
-		}
 		value = 1;
+		offset = fdt_path_offset(fdt, "/soc/q6v5_wcss@CD00000");
+		if (offset >= 0) {
+			ret = fdt_delprop((void *)fdt, offset, "qca,secure");
+			if (ret) {
+				dprintf(CRITICAL, "%s: Unable to delete the property\n", __func__);
+				return;
+			}
+		} else {
+			offset = fdt_path_offset(fdt, "/soc/qcom_q6v5_wcss@CD00000");
+			if (offset < 0) {
+				offset = fdt_path_offset(fdt,
+						"/soc/remoteproc@cd00000");
+				if (offset < 0)
+					return;
+			} else {
+				ret = fdt_setprop((void *)fdt, offset,
+						"qca,wcss-aon-reset-seq",
+						&value, sizeof(value));
+				if (ret) {
+					dprintf(CRITICAL, "%s: Unable to set the property\n", __func__);
+					return;
+				}
+			}
+
+			ret = fdt_setprop((void *)fdt, offset, "qcom,nosecure",
+					&value, sizeof(value));
+			if (ret) {
+				dprintf(CRITICAL, "%s: Unable to set the property\n", __func__);
+				return;
+			}
+		}
+
 		offset = fdt_path_offset(fdt, "/soc/qca,scm_restart_reason");
+		if (offset < 0) {
+			offset = fdt_path_offset(fdt, "/qti,scm_restart_reason");
+			if (offset < 0)
+				return;
+		}
+
 		ret = fdt_setprop((void *)fdt, offset, "qca,coldreboot-enabled", &value, sizeof(value));
 		if (ret) {
 			dprintf(CRITICAL, "%s: Unable to set the property\n", __func__);
