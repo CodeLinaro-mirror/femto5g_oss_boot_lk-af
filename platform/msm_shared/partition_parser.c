@@ -50,6 +50,8 @@ unsigned int vfat_count = 0;
 struct partition_entry *partition_entries;
 unsigned gpt_partitions_exist = 0;
 unsigned partition_count = 0;
+/* this is a pointer to ptn_entries_buffer */
+static unsigned char *new_buffer = NULL;
 
 extern struct mmc_boot_card *get_mmc_card(void);
 
@@ -61,7 +63,7 @@ partition_read_table(struct mmc_boot_host *mmc_host,
 	unsigned int ret;
 
 	/* Allocate partition entries array */
-	partition_entries = (struct partition_entry *) calloc(NUM_PARTITIONS, 
+	partition_entries = (struct partition_entry *) calloc(NUM_PARTITIONS,
 			     sizeof(struct partition_entry));
 	if (partition_entries == NULL) {
 		dprintf(CRITICAL, "%s: calloc failed for partition entries\n",
@@ -234,12 +236,14 @@ mmc_boot_read_gpt(struct mmc_boot_host *mmc_host,
 	unsigned int n = 0;	/* Counter for UTF-16 -> 8 conversion */
 	unsigned char UTF16_name[MAX_GPT_NAME_SIZE];
 	/* LBA of first partition -- 1 Block after Protected MBR + 1 for PT */
-	unsigned long long partition_0;
 	partition_count = 0;
+	uint8_t *data_org_ptr = NULL;
 
 	data = memalign(BLOCK_SIZE, ROUNDUP(BLOCK_SIZE, CACHE_LINE));
 	if (!data)
 		return MMC_BOOT_E_MEM_ALLOC_FAIL;
+	data_org_ptr = data;
+
 	/* Print out the GPT first */
 	ret = mmc_boot_read_from_card(mmc_host, mmc_card,
 				      PROTECTIVE_MBR_SIZE,
@@ -283,21 +287,12 @@ mmc_boot_read_gpt(struct mmc_boot_host *mmc_host,
 		}
 		parse_secondary_gpt = 0;
 	}
-	partition_0 = GET_LLWORD_FROM_BYTE(&data[PARTITION_ENTRIES_OFFSET]);
+
 	/* Read GPT Entries */
 	for (i = 0; i < (max_partition_count / 4); i++) {
 		ASSERT(partition_count < NUM_PARTITIONS);
-		ret = mmc_boot_read_from_card(mmc_host, mmc_card,
-					      (partition_0 * BLOCK_SIZE) +
-					      (i * BLOCK_SIZE),
-					      BLOCK_SIZE, (uint32_t *) data);
 
-		if (ret) {
-			dprintf(CRITICAL,
-				"GPT: mmc read card failed reading partition entries.\n");
-			goto err_out;
-		}
-
+		data = (new_buffer + (i * BLOCK_SIZE));
 		for (j = 0; j < 4; j++) {
 			memcpy(&(partition_entries[partition_count].type_guid),
 			       &data[(j * partition_entry_size)],
@@ -347,7 +342,10 @@ mmc_boot_read_gpt(struct mmc_boot_host *mmc_host,
 		}
 	}
 err_out:
-	free(data);
+	if (data_org_ptr)
+		free(data_org_ptr);
+	if (new_buffer)
+		free(new_buffer);
 	return ret;
 }
 
@@ -1058,7 +1056,6 @@ partition_parse_gpt_header(unsigned char *buffer,
 	uint32_t ret = 0;
 	uint32_t partitions_for_block = 0;
 	uint32_t blocks_to_read = 0;
-	unsigned char *new_buffer = NULL;
 	unsigned long long last_usable_lba = 0;
 	unsigned long long partition_0 = 0;
 	unsigned long long current_lba = 0;
@@ -1174,6 +1171,7 @@ partition_parse_gpt_header(unsigned char *buffer,
 			dprintf(CRITICAL,"Partition entires crc mismatch crc_val= %u with crc_val_org= %u\n",crc_val,crc_val_org);
 			ret = 1;
 		}
+		return ret;
 	}
 fail:
 	free(new_buffer);
